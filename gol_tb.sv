@@ -7,8 +7,7 @@ module gol_tb;
     logic _48b, _45a;
 
     top u0 (
-        .clk            (clk), 
-        .SW             (SW), 
+        .clk            (clk),
         ._48b           (_48b), 
         ._45a           (_45a)
     );

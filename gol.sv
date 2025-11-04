@@ -1,12 +1,3 @@
-// =============================================
-// File: game.sv (lean, synchronized Game of Life)
-// - No framebuffer; GRB bytes generated on-the-fly
-// - One-cell-per-clock Life engine
-// - R/G/B advance together each tick (no flicker)
-// - Single down-counter cadence for "crawl" speed
-// - Seeds once and starts immediately (no reset pin)
-// =============================================
-
 `include "controller.sv"
 `include "ws2812.sv"
 
@@ -15,7 +6,7 @@ module top(
     output logic _48b,
     output logic _45a
 );
-    // === 8x8 bitboards per color ===
+    // 8x8 bitboards per color
     logic [63:0] r_state = '0, g_state = '0, b_state = '0;
 
     // WS2812 / scanout handshake
@@ -23,31 +14,12 @@ module top(
     logic [5:0]  pixel;   // 0..63 = y*8 + x
     logic [4:0]  frame;
 
-    // Shapes
-    function automatic [63:0] red_glider; begin
-        red_glider = 64'b0;
-        red_glider[0*8+1] = 1;
-        red_glider[1*8+2] = 1;
-        red_glider[2*8+0] = 1;
-        red_glider[2*8+1] = 1;
-        red_glider[2*8+2] = 1;
-    end endfunction
+    // helper #1 
+    function automatic integer wrap8(input integer v); 
+        wrap8 = (v + 8) & 7; 
+    endfunction
 
-    function automatic [63:0] green_blinker; begin
-        green_blinker = 64'b0;
-        green_blinker[3*8+4] = 1;
-        green_blinker[4*8+4] = 1;
-        green_blinker[5*8+4] = 1;
-    end endfunction
-
-    function automatic [63:0] blue_square;  begin
-        blue_square = 64'b0;
-        blue_square[3*8+6] = 1; blue_square[3*8+7] = 1;
-        blue_square[4*8+6] = 1; blue_square[4*8+7] = 1;
-    end endfunction
-
-    // === Small helpers ===
-    function automatic integer wrap8(input integer v); wrap8 = (v + 8) & 7; endfunction
+    // helper #2
     function automatic logic get_cell(input [63:0] bb, input integer x, input integer y);
         get_cell = bb[y*8 + x];
     endfunction
@@ -68,7 +40,7 @@ module top(
         endcase
     endfunction
 
-    // === Life engine (one cell per clock) ===
+    // Game of Life
     typedef enum logic [1:0] {S_IDLE, S_ACCUM, S_WRITE} life_t;
     life_t st_q = S_IDLE, st_d;
 
@@ -82,17 +54,19 @@ module top(
     logic [3:0]  b_sum_q = '0, b_sum_d;
 
     // === Global cadence (down-counter) ===
-    localparam int STEP_LOG2 = 18;                // speed knob (smaller=faster)
-    localparam int CNTW      = (STEP_LOG2<1)?1:STEP_LOG2;
+    localparam int STEP_LOG2 = 20;
+    localparam int CNTW = (STEP_LOG2<1)?1:STEP_LOG2;
     logic [CNTW-1:0] step_cnt_q = {CNTW{1'b1}};
-    wire             tick = (step_cnt_q == {CNTW{1'b0}});
+    wire tick = (step_cnt_q == {CNTW{1'b0}});
 
     // Seed-once flag (no external reset required)
     logic seeded_q = 1'b0;
+    logic [7:0] r_rows [0:7];
+    logic [7:0] g_rows [0:7];
+    logic [7:0] b_rows [0:7];
 
-    // --- Combinational next-state ---
+    // Combinational next-state
     always @* begin
-        // local temps (declare at top, assign later)
         integer x, y, nx, ny;
         logic   r_alive, g_alive, b_alive;
 
@@ -157,14 +131,16 @@ module top(
         endcase
     end
 
-    // --- Sequential ---
+    // Sequential Logic
     always_ff @(posedge clk) begin
-        // seed once immediately at power-up
         if (!seeded_q) begin
-            r_state    <= red_glider();
-            g_state    <= green_blinker();
-            b_state    <= blue_square();
-            // cause the very next cycle to produce a tick
+            integer y,x;
+            $readmemb("shapes/red.txt",   r_rows);
+            $readmemb("shapes/green.txt", g_rows);
+            $readmemb("shapes/blue.txt",  b_rows);
+            for (y=0;y<8;y++) for (x=0;x<8;x++) r_state[y*8+x] <= r_rows[y][7-x];
+            for (y=0;y<8;y++) for (x=0;x<8;x++) g_state[y*8+x] <= g_rows[y][7-x];
+            for (y=0;y<8;y++) for (x=0;x<8;x++) b_state[y*8+x] <= b_rows[y][7-x];
             step_cnt_q <= {CNTW{1'b0}};
             st_q       <= S_IDLE;
             idx_q      <= '0;
@@ -173,7 +149,6 @@ module top(
             r_next_q   <= '0; g_next_q <= '0; b_next_q <= '0;
             seeded_q   <= 1'b1;
         end else begin
-            // cadence: down-count; reload to all-ones after a tick
             if (tick) step_cnt_q <= {CNTW{1'b1}};
             else      step_cnt_q <= step_cnt_q - 1'b1;
 
@@ -197,7 +172,7 @@ module top(
         end
     end
 
-    // === GRB output (no framebuffer) ===
+    // GRB output
     logic [7:0] r8, g8, b8;
     always_comb begin
         r8 = r_state[pixel] ? 8'hFF : 8'h00;
@@ -208,7 +183,7 @@ module top(
     logic [23:0] shift_reg;
     logic ws_shift, ws_out;
     always_ff @(posedge clk) begin
-        if (load_sreg)   shift_reg <= {g8, r8, b8}; // GRB
+        if (load_sreg)   shift_reg <= {g8, r8, b8};
         else if (ws_shift) shift_reg <= {shift_reg[22:0], 1'b0};
     end
 
@@ -224,7 +199,7 @@ module top(
         .clk(clk),
         .load_sreg(load_sreg),
         .transmit_pixel(transmit_pixel),
-        .pixel(pixel),
+        .pixel(pixel)
     );
 
     assign _48b = ws_out;
